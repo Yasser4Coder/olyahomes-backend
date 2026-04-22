@@ -1,4 +1,4 @@
-import { env } from "../config/env.js";
+import { env, isProduction } from "../config/env.js";
 import { getStripe } from "../config/stripe.js";
 import { Booking, Payment, Property, User } from "../models/index.js";
 import { BOOKING_STATUSES, PAYMENT_STATUSES } from "../config/constants.js";
@@ -85,32 +85,56 @@ export async function createCheckoutSessionForBooking(authGuestId, bookingRefOrI
     },
   });
 
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    payment_method_types: ["card"],
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: String(booking.currency || "aed").toLowerCase(),
-          unit_amount: unitMinor,
-          product_data: {
-            name: `${prop.title} — stay`,
-            description: `Check-in ${booking.checkIn} · Check-out ${booking.checkOut} · Ref ${booking.bookingRef}`,
+  let session;
+  try {
+    session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      payment_method_types: ["card"],
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: String(booking.currency || "aed").toLowerCase(),
+            unit_amount: unitMinor,
+            product_data: {
+              name: `${prop.title} — stay`,
+              description: `Check-in ${booking.checkIn} · Check-out ${booking.checkOut} · Ref ${booking.bookingRef}`,
+            },
           },
         },
+      ],
+      customer_email: booking.guest?.email || undefined,
+      client_reference_id: String(booking.bookingRef),
+      metadata: {
+        bookingId: String(booking.id),
+        bookingRef: String(booking.bookingRef),
+        guestId: String(booking.guestId),
       },
-    ],
-    customer_email: booking.guest?.email || undefined,
-    client_reference_id: String(booking.bookingRef),
-    metadata: {
-      bookingId: String(booking.id),
-      bookingRef: String(booking.bookingRef),
-      guestId: String(booking.guestId),
-    },
-    success_url: successUrl,
-    cancel_url: cancelUrl,
-  });
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+    });
+  } catch (err) {
+    const any = /** @type {any} */ (err);
+    const stripeType = typeof any?.type === "string" ? any.type : null;
+    const stripeCode = typeof any?.code === "string" ? any.code : null;
+    const stripeParam = typeof any?.param === "string" ? any.param : null;
+    console.error("[checkout-session] Stripe checkout.sessions.create failed", {
+      type: stripeType,
+      code: stripeCode,
+      param: stripeParam,
+      message: any?.message,
+    });
+    throw new AppError(
+      isProduction
+        ? "Could not start payment. Check Stripe / currency (AED) in your account, or try again shortly."
+        : String(any?.message || "Stripe error"),
+      502,
+      "STRIPE_CHECKOUT_FAILED",
+      isProduction
+        ? { type: stripeType, code: stripeCode }
+        : { type: stripeType, code: stripeCode, param: stripeParam, raw: any?.message },
+    );
+  }
 
   if (!session.url || !session.id) {
     throw new AppError("Could not start checkout session.", 502);

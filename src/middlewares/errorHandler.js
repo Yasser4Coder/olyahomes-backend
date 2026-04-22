@@ -17,6 +17,10 @@ export function errorHandler(err, req, res, _next) {
           ? 409
           : 500;
 
+  if (status === 500) {
+    console.error("[api] unhandled error", req.method, req.originalUrl || req.url, err);
+  }
+
   const payload = {
     error: true,
     message:
